@@ -3,3 +3,5 @@ uvicorn
 twilio
 google-genai
 python-multipart
+requests
+gTTS
