@@ -18,8 +18,8 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 PC_MAC_ADDRESS = os.environ.get("PC_MAC_ADDRESS", "00:00:00:00:00:00").strip()
 HOME_IP = os.environ.get("HOME_IP", "127.0.0.1").strip()
 
-client_ai = genai.Client(api_key=GEMINI_API_KEY)
-VOICE_NAME = "Google.he-IL-Wavenet-A"
+# קול בריטי גברי בסגנון JARVIS
+VOICE_NAME = "Google.en-GB-Wavenet-B"
 
 def wake_up_pc():
     mac_clean = PC_MAC_ADDRESS.replace(":", "").replace("-", "")
@@ -30,8 +30,8 @@ def wake_up_pc():
 @app.api_route("/incoming-call", methods=["GET", "POST"])
 async def incoming_call():
     resp = VoiceResponse()
-    gather = Gather(input="speech", action="/process-speech", method="POST", language="he-IL", speechTimeout="auto")
-    gather.say("שלום בוס, ג'ארוויס על הקו. איך אוכל לעזור?", voice=VOICE_NAME, language="he-IL")
+    gather = Gather(input="speech", action="/process-speech", method="POST", language="en-US", speechTimeout="auto")
+    gather.say("At your service, sir. Jarvis online. How may I assist you?", voice=VOICE_NAME, language="en-GB")
     resp.append(gather)
     resp.redirect("/incoming-call")
     return Response(content=str(resp), media_type="application/xml")
@@ -39,8 +39,8 @@ async def incoming_call():
 @app.api_route("/morning-call", methods=["GET", "POST"])
 async def morning_call_script():
     resp = VoiceResponse()
-    gather = Gather(input="speech", action="/process-speech", method="POST", language="he-IL", speechTimeout="auto")
-    gather.say("בוקר טוב רן! הגיע הזמן להתעורר. תרצה שאדליק לך את המחשב?", voice=VOICE_NAME, language="he-IL")
+    gather = Gather(input="speech", action="/process-speech", method="POST", language="en-US", speechTimeout="auto")
+    gather.say("Good morning, sir. It is time to wake up. Shall I power on your workstation and prepare your systems?", voice=VOICE_NAME, language="en-GB")
     resp.append(gather)
     resp.redirect("/incoming-call")
     return Response(content=str(resp), media_type="application/xml")
@@ -52,26 +52,32 @@ async def process_speech(request: Request):
     resp = VoiceResponse()
 
     if not user_said:
-        gather = Gather(input="speech", action="/process-speech", method="POST", language="he-IL", speechTimeout="auto")
-        gather.say("לא שמעתי אותך, תוכל לחזור על זה?", voice=VOICE_NAME, language="he-IL")
+        gather = Gather(input="speech", action="/process-speech", method="POST", language="en-US", speechTimeout="auto")
+        gather.say("I did not quite catch that, sir. Could you repeat?", voice=VOICE_NAME, language="en-GB")
         resp.append(gather)
         return Response(content=str(resp), media_type="application/xml")
 
-    if any(w in user_said for w in ["תדליק", "להדליק", "תפעיל"]) and "מחשב" in user_said:
+    lower_said = user_said.lower()
+    if any(w in lower_said for w in ["turn on", "wake", "start", "boot"]) and any(d in lower_said for d in ["pc", "computer", "workstation", "system"]):
         wake_up_pc()
-        reply = "שולח פקודת הדלקה למחשב שלך עכשיו."
+        reply = "Right away, sir. Sending the wake signal to your workstation now. It should be online within thirty seconds."
     else:
-        ai_res = client_ai.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=user_said,
-            config=types.GenerateContentConfig(
-                system_instruction="אתה ג'ארוויס, העוזר האישי של רן בשיחת טלפון. ענה בעברית טבעית, קצרה וחדה (עד 2 משפטים)."
+        try:
+            client_ai = genai.Client(api_key=GEMINI_API_KEY)
+            ai_res = client_ai.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=user_said,
+                config=types.GenerateContentConfig(
+                    system_instruction="You are JARVIS, Tony Stark's witty, polite British AI butler, speaking on a phone call with Ran. Keep replies natural, concise (1 to 2 sentences max), and call him 'sir' or 'boss'."
+                )
             )
-        )
-        reply = ai_res.text.strip()
+            reply = ai_res.text.strip()
+        except Exception as e:
+            print("GEMINI ERROR:", str(e))
+            reply = f"I heard you say {user_said}, sir, however there seems to be an issue with my Gemini API key on the cloud server."
 
-    gather = Gather(input="speech", action="/process-speech", method="POST", language="he-IL", speechTimeout="auto")
-    gather.say(reply, voice=VOICE_NAME, language="he-IL")
+    gather = Gather(input="speech", action="/process-speech", method="POST", language="en-US", speechTimeout="auto")
+    gather.say(reply, voice=VOICE_NAME, language="en-GB")
     resp.append(gather)
     return Response(content=str(resp), media_type="application/xml")
 
@@ -84,7 +90,7 @@ async def call_me_now(request: Request):
         from_=JARVIS_NUMBER,
         url=f"{base_url}/incoming-call"
     )
-    return {"status": "ג'ארוויס מחייג אליך עכשיו...", "url_used": f"{base_url}/incoming-call"}
+    return {"status": "Jarvis is calling you now, sir..."}
 
 @app.get("/trigger-wakeup")
 async def trigger_wakeup(request: Request):
@@ -95,4 +101,4 @@ async def trigger_wakeup(request: Request):
         from_=JARVIS_NUMBER,
         url=f"{base_url}/morning-call"
     )
-    return {"status": "שיחת בוקר יצאה לדרך!"}
+    return {"status": "Morning wake-up call initiated!"}
