@@ -1,40 +1,25 @@
 import os
-import uuid
 import socket
-import requests
 from fastapi import FastAPI, Request
-from fastapi.responses import Response, FileResponse
-from twilio.twiml.voice_response import VoiceResponse
+from fastapi.responses import Response
+from twilio.twiml.voice_response import VoiceResponse, Gather
 from twilio.rest import Client
 from google import genai
 from google.genai import types
-from gtts import gTTS
 
 app = FastAPI()
 
-TWILIO_SID = os.environ.get("TWILIO_SID")
-TWILIO_TOKEN = os.environ.get("TWILIO_TOKEN")
-JARVIS_NUMBER = os.environ.get("JARVIS_NUMBER")
-MY_PHONE = os.environ.get("MY_PHONE")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
-SERVER_URL = os.environ.get("SERVER_URL", "").rstrip("/")
+TWILIO_SID = os.environ.get("TWILIO_SID", "").strip()
+TWILIO_TOKEN = os.environ.get("TWILIO_TOKEN", "").strip()
+JARVIS_NUMBER = os.environ.get("JARVIS_NUMBER", "").strip()
+MY_PHONE = os.environ.get("MY_PHONE", "").strip()
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
-PC_MAC_ADDRESS = os.environ.get("PC_MAC_ADDRESS", "00:00:00:00:00:00")
-HOME_IP = os.environ.get("HOME_IP", "127.0.0.1")
+PC_MAC_ADDRESS = os.environ.get("PC_MAC_ADDRESS", "00:00:00:00:00:00").strip()
+HOME_IP = os.environ.get("HOME_IP", "127.0.0.1").strip()
 
 client_ai = genai.Client(api_key=GEMINI_API_KEY)
-os.makedirs("/tmp/tts", exist_ok=True)
-
-def make_hebrew_audio_url(text: str) -> str:
-    file_id = f"{uuid.uuid4().hex}.mp3"
-    file_path = f"/tmp/tts/{file_id}"
-    tts = gTTS(text=text, lang="iw")
-    tts.save(file_path)
-    return f"{SERVER_URL}/audio/{file_id}"
-
-@app.get("/audio/{file_id}")
-async def serve_audio(file_id: str):
-    return FileResponse(f"/tmp/tts/{file_id}", media_type="audio/mpeg")
+VOICE_NAME = "Google.he-IL-Wavenet-A"
 
 def wake_up_pc():
     mac_clean = PC_MAC_ADDRESS.replace(":", "").replace("-", "")
@@ -42,71 +27,72 @@ def wake_up_pc():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.sendto(magic_packet, (HOME_IP, 9))
 
-def ask_jarvis_with_audio(audio_bytes: bytes) -> str:
-    res = client_ai.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=[
-            types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav"),
-            "המשתמש דיבר אליך בעברית בשיחת טלפון. אם הוא ביקש להדליק את המחשב, התחל את התשובה במילה WAKE_PC. ענה בעברית טבעית, קצרה וחדה (עד 2 משפטים)."
-        ],
-        config=types.GenerateContentConfig(
-            system_instruction="אתה ג'ארוויס, העוזר האישי של רן. דבר איתו בשיחת טלפון בסגנון חברי, חכם וקצר."
-        )
-    )
-    return res.text.strip()
-
-@app.post("/incoming-call")
+@app.api_route("/incoming-call", methods=["GET", "POST"])
 async def incoming_call():
     resp = VoiceResponse()
-    resp.play(make_hebrew_audio_url("שלום בוס, ג'ארוויס על הקו. דבר אליי אחרי הצפצוף."))
-    resp.record(action="/process-audio", max_length=15, timeout=3, play_beep=True)
+    gather = Gather(input="speech", action="/process-speech", method="POST", language="he-IL", speechTimeout="auto")
+    gather.say("שלום בוס, ג'ארוויס על הקו. איך אוכל לעזור?", voice=VOICE_NAME, language="he-IL")
+    resp.append(gather)
+    resp.redirect("/incoming-call")
     return Response(content=str(resp), media_type="application/xml")
 
-@app.post("/morning-call")
+@app.api_route("/morning-call", methods=["GET", "POST"])
 async def morning_call_script():
     resp = VoiceResponse()
-    resp.play(make_hebrew_audio_url("בוקר טוב רן! הגיע הזמן להתעורר. תרצה שאדליק לך את המחשב?"))
-    resp.record(action="/process-audio", max_length=15, timeout=3, play_beep=True)
+    gather = Gather(input="speech", action="/process-speech", method="POST", language="he-IL", speechTimeout="auto")
+    gather.say("בוקר טוב רן! הגיע הזמן להתעורר. תרצה שאדליק לך את המחשב?", voice=VOICE_NAME, language="he-IL")
+    resp.append(gather)
+    resp.redirect("/incoming-call")
     return Response(content=str(resp), media_type="application/xml")
 
-@app.post("/process-audio")
-async def process_audio(request: Request):
+@app.api_route("/process-speech", methods=["GET", "POST"])
+async def process_speech(request: Request):
     form = await request.form()
-    recording_url = form.get("RecordingUrl")
+    user_said = form.get("SpeechResult", "").strip()
     resp = VoiceResponse()
 
-    if not recording_url:
-        resp.play(make_hebrew_audio_url("לא שמעתי כלום בוס, דבר אחרי הצפצוף."))
-        resp.record(action="/process-audio", max_length=15, timeout=3, play_beep=True)
+    if not user_said:
+        gather = Gather(input="speech", action="/process-speech", method="POST", language="he-IL", speechTimeout="auto")
+        gather.say("לא שמעתי אותך, תוכל לחזור על זה?", voice=VOICE_NAME, language="he-IL")
+        resp.append(gather)
         return Response(content=str(resp), media_type="application/xml")
 
-    audio_data = requests.get(f"{recording_url}.wav", auth=(TWILIO_SID, TWILIO_TOKEN)).content
-    reply = ask_jarvis_with_audio(audio_data)
-
-    if "WAKE_PC" in reply:
+    if any(w in user_said for w in ["תדליק", "להדליק", "תפעיל"]) and "מחשב" in user_said:
         wake_up_pc()
-        reply = reply.replace("WAKE_PC", "").strip() or "שולח פקודת הדלקה למחשב שלך עכשיו."
+        reply = "שולח פקודת הדלקה למחשב שלך עכשיו."
+    else:
+        ai_res = client_ai.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=user_said,
+            config=types.GenerateContentConfig(
+                system_instruction="אתה ג'ארוויס, העוזר האישי של רן בשיחת טלפון. ענה בעברית טבעית, קצרה וחדה (עד 2 משפטים)."
+            )
+        )
+        reply = ai_res.text.strip()
 
-    resp.play(make_hebrew_audio_url(reply))
-    resp.record(action="/process-audio", max_length=15, timeout=3, play_beep=True)
+    gather = Gather(input="speech", action="/process-speech", method="POST", language="he-IL", speechTimeout="auto")
+    gather.say(reply, voice=VOICE_NAME, language="he-IL")
+    resp.append(gather)
     return Response(content=str(resp), media_type="application/xml")
 
 @app.get("/call-me-now")
-async def call_me_now():
+async def call_me_now(request: Request):
+    base_url = str(request.base_url).rstrip("/").replace("http://", "https://")
     twilio_client = Client(TWILIO_SID, TWILIO_TOKEN)
     twilio_client.calls.create(
         to=MY_PHONE,
         from_=JARVIS_NUMBER,
-        url=f"{SERVER_URL}/incoming-call"
+        url=f"{base_url}/incoming-call"
     )
-    return {"status": "ג'ארוויס מחייג אליך עכשיו..."}
+    return {"status": "ג'ארוויס מחייג אליך עכשיו...", "url_used": f"{base_url}/incoming-call"}
 
 @app.get("/trigger-wakeup")
-async def trigger_wakeup():
+async def trigger_wakeup(request: Request):
+    base_url = str(request.base_url).rstrip("/").replace("http://", "https://")
     twilio_client = Client(TWILIO_SID, TWILIO_TOKEN)
     twilio_client.calls.create(
         to=MY_PHONE,
         from_=JARVIS_NUMBER,
-        url=f"{SERVER_URL}/morning-call"
+        url=f"{base_url}/morning-call"
     )
     return {"status": "שיחת בוקר יצאה לדרך!"}
